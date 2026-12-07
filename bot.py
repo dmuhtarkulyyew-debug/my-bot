@@ -9,7 +9,7 @@ bot = telebot.TeleBot(TOKEN)
 
 SYMBOLS = {
     "BTC": "BTC-USD",
-    "NASDAQ": "^IXIC",
+"NASDAQ": "NQ=F",
     "EUR/USD": "EURUSD=X",
     "SILVER": "SI=F",
     "GOLD": "GC=F",
@@ -27,7 +27,10 @@ def get_signal(name, ticker):
         df = yf.download(ticker, period="5d", interval="1h", progress=False)
         if df.empty or len(df) < 60:
             return f"{name}: нет данных"
-        close = df["Close"].flatten()
+close = df['Close']
+if isinstance(close, pd.DataFrame):
+    close = close.iloc[:, 0]
+close = close.values.flatten()
         r = rsi(close).iloc[-1]
         ema50 = close.ewm(span=50).mean().iloc[-1]
         price = float(close.iloc[-1])
