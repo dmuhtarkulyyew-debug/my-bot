@@ -1,15 +1,14 @@
-import os, threading, time
+import os
 import telebot
 import yfinance as yf
 import pandas as pd
-from http.server import BaseHTTPRequestHandler, HTTPServer
 
 TOKEN = os.environ.get("BOT_TOKEN")
 bot = telebot.TeleBot(TOKEN)
 
-SYMBOLS = {
+ASSETS = {
     "BTC": "BTC-USD",
-"NASDAQ": "NQ=F",
+    "NASDAQ": "NQ=F",
     "EUR/USD": "EURUSD=X",
     "SILVER": "SI=F",
     "GOLD": "GC=F",
@@ -24,13 +23,14 @@ def rsi(series, period=14):
 
 def get_signal(name, ticker):
     try:
-        df = yf.download(ticker, period="5d", interval="1h", progress=False)
+        df = yf.download(ticker, period="5d", interval="1h", progress=False, auto_adjust=True)
         if df.empty or len(df) < 60:
-            return f"{name}: нет данных"
-close = df['Close']
-if isinstance(close, pd.DataFrame):
-    close = close.iloc[:, 0]
-close = close.values.flatten()
+            return f"{name}: ❌ Нет данных"
+        close = df['Close']
+        if isinstance(close, pd.DataFrame):
+            close = close.iloc[:, 0]
+        close = close.values.flatten()
+        close = pd.Series(close)
         r = rsi(close).iloc[-1]
         ema50 = close.ewm(span=50).mean().iloc[-1]
         price = float(close.iloc[-1])
@@ -44,35 +44,21 @@ close = close.values.flatten()
             sig, emoji = "LONG (слабый) 🟡", "🟡"
             sl, tp = price*0.99, price*1.015
         else:
-            sig, emoji = "ЖДЁМ ⚪", "⚪"
-            sl, tp = price*0.99, price*1.01
-        return f"{emoji} {name}: {sig}\nЦена: {price:.2f} | RSI: {r:.1f}\nВход: ~{price:.2f} | SL: {sl:.2f} | TP: {tp:.2f}"
+            sig, emoji = "SHORT (слабый) 🟡", "🟡"
+            sl, tp = price*1.01, price*0.985
+        return f"{name} {emoji} {sig}\nЦена: {price:.2f}\nTP: {tp:.2f} | SL: {sl:.2f}\nRSI: {r:.1f}"
     except Exception as e:
-        return f"{name}: ошибка {e}"
-
-def all_signals():
-    return "📊 СИГНАЛЫ (1H):\n\n" + "\n\n".join([get_signal(n, t) for n, t in SYMBOLS.items()])
+        return f"{name}: ❌ Ошибка: {e}"
 
 @bot.message_handler(commands=['start'])
 def start(m):
-    bot.reply_to(m, "Привет! Бот сигналов работает 🔥\nНапиши /signal чтобы получить сигналы по BTC, NASDAQ, EUR, Silver, Gold")
+    bot.reply_to(m, "Привет! Отправь /signal")
 
 @bot.message_handler(commands=['signal'])
 def signal(m):
-    bot.reply_to(m, "Считаю сигналы, сек...")
-    bot.send_message(m.chat.id, all_signals())
+    bot.reply_to(m, "⏳ Считаю сигналы...")
+    for name, ticker in ASSETS.items():
+        bot.send_message(m.chat.id, get_signal(name, ticker))
 
-@bot.message_handler(func=lambda m: True)
-def echo(m):
-    bot.reply_to(m, f"Ты написал: {m.text}\nНапиши /signal")
-
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"Bot is running")
-    def log_message(self, *args): pass
-
-def run_server():
-    HTTPServer(("0.0.0.0", int(os.environ.get("PORT", 10000))), Handler).serve_forever()
-
-threading.Thread(target=run_server, daemon=True).start()
+print("Bot is running...")
 bot.infinity_polling()
