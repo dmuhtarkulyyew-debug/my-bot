@@ -24,27 +24,11 @@ users = set()
 history = {}
 
 ASSETS = {
-    "BTC": "BTC-USD",
-    "ETH": "ETH-USD",
-    "SOL": "SOL-USD",
-    "XRP": "XRP-USD",
-    "DOGE": "DOGE-USD",
-    "ADA": "ADA-USD",
-    "AVAX": "AVAX-USD",
-    "LINK": "LINK-USD",
-    "DOT": "DOT-USD",
-    "LTC": "LTC-USD",
-    "MATIC": "MATIC-USD",
-    "NEAR": "NEAR-USD",
-    "ATOM": "ATOM-USD",
-    "TRX": "TRX-USD",
-    "TON": "TON-USD",
-    "EUR/USD": "EURUSD=X",
-    "GBP/USD": "GBPUSD=X",
-    "USD/JPY": "USDJPY=X",
-    "USD/RUB": "USDRUB=X",
-    "GOLD": "GC=F",
-    "SILVER": "SI=F",
+    "XAUUSD": "GC=F",
+    "XAGUSD": "SI=F",
+    "BTCUSD": "BTC-USD",
+    "EURUSD": "EURUSD=X",
+    "NASDAQ": "NQ=F",
 }
 
 def get_keyboard():
@@ -112,7 +96,8 @@ def get_signal(name, ticker):
                     mark = "⏳ Ждём"
             hist_text = f"\n📜 Прошлый: {old_dir} от {old_price:.2f} -> {mark} ({change:+.2f}%)"
         history[name] = ("BUY" if "BUY" in sig else "SELL", price)
-        text = f"{name} {emoji} {sig}\nЦена: {price:.2f}\nTP: {tp:.2f} | SL: {sl:.2f}\nRSI: {r:.1f}\n💪 Сила: {strength}%{hist_text}"
+        fmt = "{:.4f}" if price < 1 else "{:.2f}"
+        text = f"{name} {emoji} {sig}\nЦена: {fmt.format(price)}\nTP: {fmt.format(tp)} | SL: {fmt.format(sl)}\nRSI: {r:.1f}\n💪 Сила: {strength}%{hist_text}"
         return strong, text
     except Exception as e:
         return None, f"{name}: ❌ Ошибка: {e}"
