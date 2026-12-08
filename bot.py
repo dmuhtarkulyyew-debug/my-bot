@@ -90,7 +90,7 @@ def get_signal(name, ticker):
     except Exception as e:
         return None, f"{name}: ❌ Ошибка: {e}"
         def send_all_signals(chat_id, only_strong=False):
-    bot.send_message(chat_id, "⏳ Считаю сигналы...", reply_markup=get_keyboard())
+        bot.send_message(chat_id, "⏳ Считаю сигналы...", reply_markup=get_keyboard())
     for name, ticker in ASSETS.items():
         strong, text = get_signal(name, ticker)
         if only_strong and strong is False:
