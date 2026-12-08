@@ -1,145 +1,155 @@
 import os
-import time
 import threading
+import json
+import time
+from flask import Flask
 import telebot
-from telebot import types
 import yfinance as yf
 import pandas as pd
-from flask import Flask
 
+TOKEN = os.getenv("BOT_TOKEN") # в Render вставь в Environment -> BOT_TOKEN
+bot = telebot.TeleBot(TOKEN)
+
+# --- 1. ФИКС ОТ ЗАСЫПАНИЯ RENDER ---
 app = Flask(__name__)
-
 @app.route('/')
 def home():
     return "Bot is alive!"
 
-@app.route('/health')
-def health():
-    return "OK"
+def run_flask():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
 
-TOKEN = os.environ.get("BOT_TOKEN")
-bot = telebot.TeleBot(TOKEN)
+threading.Thread(target=run_flask, daemon=True).start()
 
-users = set()
-history = {}
-
+# --- НАСТРОЙКИ ---
 ASSETS = {
-    "XAUUSD": "GC=F",
-    "XAGUSD": "SI=F",
-    "BTCUSD": "BTC-USD",
-    "EURUSD": "EURUSD=X",
-    "NASDAQ": "NQ=F",
+    "BTC-USD": "BTC",
+    "ETH-USD": "ETH",
+    "GC=F": "XAUUSD",
+    "^IXIC": "NASDAQ",
+    "EURUSD=X": "EURUSD",
 }
+HISTORY_FILE = "history.json"
 
-def get_keyboard():
-    kb = types.InlineKeyboardMarkup()
-    kb.add(types.InlineKeyboardButton("📊 Сигналы", callback_data="signals"))
-    return kb
-
-def rsi(series, period=14):
-    delta = series.diff()
-    gain = delta.where(delta > 0, 0).rolling(period).mean()
-    loss = (-delta.where(delta < 0, 0)).rolling(period).mean()
-    rs = gain / loss
-    return 100 - (100 / (1 + rs))
-
-def get_signal(name, ticker):
+def load_history():
     try:
-        df = yf.download(ticker, period="5d", interval="1h", progress=False, auto_adjust=True)
-        if df.empty or len(df) < 60:
-            return None, f"{name}: ❌ Нет данных"
-        close = df['Close']
-        if isinstance(close, pd.DataFrame):
-            close = close.iloc[:, 0]
-        close = close.values.flatten()
-        close = pd.Series(close)
-        r = float(rsi(close).iloc[-1])
-        ema50 = float(close.ewm(span=50).mean().iloc[-1])
-        price = float(close.iloc[-1])
-        if r < 30:
-            rsi_score = (30 - r) / 30 * 50
-        elif r > 70:
-            rsi_score = (r - 70) / 30 * 50
-        else:
-            rsi_score = 0
-        ema_score = min(abs(price - ema50) / ema50 * 100 * 10, 50)
-        strength = int(min(95, max(35, 40 + rsi_score + ema_score)))
-        if r < 30 and price > ema50:
-            sig, emoji, strong = "BUY", "🟢", True
-            sl, tp = price * 0.99, price * 1.02
-        elif r > 70 and price < ema50:
-            sig, emoji, strong = "SELL", "🔴", True
-            sl, tp = price * 1.01, price * 0.98
-        elif price > ema50:
-            sig, emoji, strong = "BUY (слабый)", "🟡", False
-            sl, tp = price * 0.99, price * 1.015
-        else:
-            sig, emoji, strong = "SELL (слабый)", "🟡", False
-            sl, tp = price * 1.01, price * 0.985
-        hist_text = ""
-        if name in history:
-            old_dir, old_price = history[name]
-            change = (price - old_price) / old_price * 100
-            if old_dir == "BUY":
-                if change >= 1.0:
-                    mark = "TP ✅"
-                elif change <= -0.8:
-                    mark = "SL ❌"
-                else:
-                    mark = "⏳ Ждём"
-            else:
-                if change <= -1.0:
-                    mark = "TP ✅"
-                elif change >= 0.8:
-                    mark = "SL ❌"
-                else:
-                    mark = "⏳ Ждём"
-            hist_text = f"\n📜 Прошлый: {old_dir} от {old_price:.2f} -> {mark} ({change:+.2f}%)"
-        history[name] = ("BUY" if "BUY" in sig else "SELL", price)
-        fmt = "{:.4f}" if price < 1 else "{:.2f}"
-        text = f"{name} {emoji} {sig}\nЦена: {fmt.format(price)}\nTP: {fmt.format(tp)} | SL: {fmt.format(sl)}\nRSI: {r:.1f}\n💪 Сила: {strength}%{hist_text}"
-        return strong, text
+        with open(HISTORY_FILE) as f:
+            return json.load(f)
+    except:
+        return {}
+
+def save_history(h):
+    with open(HISTORY_FILE, "w") as f:
+        json.dump(h, f)
+
+# --- 2. ЛОГИКА SMC: BOS + SWEEP + OB ---
+def get_smc_signal(symbol):
+    try:
+        # берем 1H, 100 свечей, с таймаутом чтобы не висеть
+        df = yf.download(symbol, period="5d", interval="1h", progress=False, timeout=15)
+        if df is None or len(df) < 50:
+            return None
+        # yfinance иногда возвращает MultiIndex
+        if isinstance(df.columns, pd.MultiIndex):
+            df.columns = df.columns.get_level_values(0)
+        df = df.reset_index()
+        df.columns = [c.lower() for c in df.columns]
+
+        # Последние 30 свечей для анализа
+        last = df.tail(40).copy()
+        # BOS: пробитие прошлого максимума/минимума
+        prev_high = last['high'].iloc[-20:-5].max()
+        prev_low = last['low'].iloc[-20:-5].min()
+        cur_close = last['close'].iloc[-1]
+        cur_low = last['low'].iloc[-1]
+        cur_high = last['high'].iloc[-1]
+
+        # SWEEP: цена сходила ниже минимума и вернулась (сбор ликвидности)
+        sweep_low = last['low'].iloc[-10:-2].min() < prev_low
+        sweep_high = last['high'].iloc[-10:-2].max() > prev_high
+
+        # OB: последняя сильная свеча перед импульсом
+        # Упрощенно: берем зону последней импульсной свечи
+        signal = None
+        ob_price = None
+
+        # BUY: был Sweep вниз + возврат + закрытие выше
+        if sweep_low and cur_close > prev_low:
+            signal = "BUY 🟢"
+            ob_price = last['low'].iloc[-3]  # OB зона
+        # SELL: был Sweep вверх + возврат + закрытие ниже
+        elif sweep_high and cur_close < prev_high:
+            signal = "SELL 🔴"
+            ob_price = last['high'].iloc[-3]
+
+        if not signal:
+            # Если нет сетапа - не придумываем, пишем ЖДЕМ
+            return {"signal": "WAIT ⏳", "price": round(float(cur_close), 2), "ob": round(float(prev_low), 2), "reason": "Нет Sweep + BOS"}
+
+        return {"signal": signal, "price": round(float(cur_close), 2), "ob": round(float(ob_price), 2), "reason": "Sweep + BOS + OB"}
+
     except Exception as e:
-        return None, f"{name}: ❌ Ошибка: {e}"
+        print(f"Error {symbol}: {e}")
+        return None
 
-def send_all_signals(chat_id, only_strong=False):
-    bot.send_message(chat_id, "⏳ Считаю сигналы...", reply_markup=get_keyboard())
-    for name, ticker in ASSETS.items():
-        strong, text = get_signal(name, ticker)
-        if only_strong and strong is False:
+def build_signals_text():
+    hist = load_history()
+    lines = []
+    new_hist = {}
+    for symbol, name in ASSETS.items():
+        res = get_smc_signal(symbol)
+        if not res:
+            lines.append(f"{name}: Ошибка данных ❌")
             continue
-        bot.send_message(chat_id, text)
 
+        prev = hist.get(name)
+        if prev:
+            diff = (res['price'] - prev['price']) / prev['price'] * 100
+            prev_str = f"Прошлый: {prev['signal']} от {prev['price']} -> {'✅' if (diff>0 and 'BUY' in prev['signal']) or (diff<0 and 'SELL' in prev['signal']) else '❌'} ({diff:+.2f}%)"
+        else:
+            prev_str = "Прошлый: нет данных"
+
+        sl = round(res['ob'], 2)
+        # TP 1:2 от OB
+        risk = abs(res['price'] - sl)
+        tp = round(res['price'] + risk*2, 2) if "BUY" in res['signal'] else round(res['price'] - risk*2, 2)
+
+        lines.append(
+            f"--- {name} ---\n"
+            f"Сигнал: {res['signal']}\n"
+            f"Цена: {res['price']} | OB: {res['ob']}\n"
+            f"SL: {sl} | TP: {tp}\n"
+            f"Причина: {res['reason']}\n"
+            f"{prev_str}\n"
+        )
+        new_hist[name] = {"signal": res['signal'], "price": res['price']}
+    save_history(new_hist)
+    return "\n".join(lines)
+
+def send_signals(chat_id):
+    try:
+        text = build_signals_text()
+        bot.send_message(chat_id, f"📊 SMC сигналы (BOS + Sweep + OB)\n\n{text}")
+    except Exception as e:
+        bot.send_message(chat_id, f"Ошибка: {e}")
+        print(e)
+
+# --- 3. ФИКС ЗАВИСАНИЯ /signal ---
 @bot.message_handler(commands=['start'])
 def start(m):
-    users.add(m.chat.id)
-    bot.send_message(m.chat.id, "Привет! Нажми кнопку 👇\nАвто: только сильные сигналы каждый час ✅", reply_markup=get_keyboard())
+    bot.reply_to(m, "Привет! Я SMC бот.\nКоманды:\n/signal - получить сигналы\n/status - проверить жив ли бот")
+
+@bot.message_handler(commands=['status'])
+def status(m):
+    bot.reply_to(m, "Я живой ✅")
 
 @bot.message_handler(commands=['signal'])
 def signal(m):
-    users.add(m.chat.id)
-    send_all_signals(m.chat.id, only_strong=False)
+    # отвечаем СРАЗУ, а считаем в отдельном потоке
+    bot.reply_to(m, "Считаю SMC... ⏳ 10-15 сек")
+    threading.Thread(target=send_signals, args=(m.chat.id,), daemon=True).start()
 
-@bot.callback_query_handler(func=lambda c: c.data == "signals")
-def on_button(c):
-    users.add(c.message.chat.id)
-    bot.answer_callback_query(c.id, "Считаю...")
-    send_all_signals(c.message.chat.id, only_strong=False)
-
-def auto_loop():
-    while True:
-        time.sleep(3600)
-        for uid in list(users):
-            try:
-                bot.send_message(uid, "⏰ Авто-сигнал (только сильные):")
-                for name, ticker in ASSETS.items():
-                    strong, text = get_signal(name, ticker)
-                    if strong is True:
-                        bot.send_message(uid, text)
-            except Exception as e:
-                print(f"Auto error: {e}")
-
-threading.Thread(target=auto_loop, daemon=True).start()
-threading.Thread(target=lambda: app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000))), daemon=True).start()
-print("Bot is running...")
-bot.infinity_polling()
+if __name__ == "__main__":
+    print("Bot started...")
+    bot.infinity_polling(timeout=60, long_polling_timeout=30)
