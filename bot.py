@@ -1,4 +1,3 @@
-from flask import Flask
 import os
 import time
 import threading
@@ -6,28 +5,48 @@ import telebot
 from telebot import types
 import yfinance as yf
 import pandas as pd
+from flask import Flask
 
 app = Flask(__name__)
+
 @app.route('/')
 def home():
     return "Bot is alive!"
-def run_web():
-    port = int(os.environ.get("PORT", 10000))
-    app.run(host="0.0.0.0", port=port)
-threading.Thread(target=run_web, daemon=True).start()
+
+@app.route('/health')
+def health():
+    return "OK"
 
 TOKEN = os.environ.get("BOT_TOKEN")
 bot = telebot.TeleBot(TOKEN)
 
-ASSETS = {
-    "BTC": "BTC-USD",
-    "NASDAQ": "NQ=F",
-    "EUR/USD": "EURUSD=X",
-    "SILVER": "SI=F",
-    "GOLD": "GC=F",
-}
 users = set()
 history = {}
+
+ASSETS = {
+    "BTC": "BTC-USD",
+    "ETH": "ETH-USD",
+    "SOL": "SOL-USD",
+    "XRP": "XRP-USD",
+    "DOGE": "DOGE-USD",
+    "ADA": "ADA-USD",
+    "AVAX": "AVAX-USD",
+    "LINK": "LINK-USD",
+    "DOT": "DOT-USD",
+    "LTC": "LTC-USD",
+    "MATIC": "MATIC-USD",
+    "NEAR": "NEAR-USD",
+    "ATOM": "ATOM-USD",
+    "TRX": "TRX-USD",
+    "TON": "TON-USD",
+    "EUR/USD": "EURUSD=X",
+    "GBP/USD": "GBPUSD=X",
+    "USD/JPY": "USDJPY=X",
+    "USD/RUB": "USDRUB=X",
+    "GOLD": "GC=F",
+    "SILVER": "SI=F",
+}
+
 def get_keyboard():
     kb = types.InlineKeyboardMarkup()
     kb.add(types.InlineKeyboardButton("📊 Сигналы", callback_data="signals"))
@@ -63,34 +82,43 @@ def get_signal(name, ticker):
         strength = int(min(95, max(35, 40 + rsi_score + ema_score)))
         if r < 30 and price > ema50:
             sig, emoji, strong = "BUY", "🟢", True
-            sl, tp = price*0.99, price*1.02
+            sl, tp = price * 0.99, price * 1.02
         elif r > 70 and price < ema50:
             sig, emoji, strong = "SELL", "🔴", True
-            sl, tp = price*1.01, price*0.98
+            sl, tp = price * 1.01, price * 0.98
         elif price > ema50:
             sig, emoji, strong = "BUY (слабый)", "🟡", False
-            sl, tp = price*0.99, price*1.015
+            sl, tp = price * 0.99, price * 1.015
         else:
             sig, emoji, strong = "SELL (слабый)", "🟡", False
-            sl, tp = price*1.01, price*0.985
+            sl, tp = price * 1.01, price * 0.985
         hist_text = ""
         if name in history:
             old_dir, old_price = history[name]
             change = (price - old_price) / old_price * 100
-            if abs(change) < 0.05:
-                mark = "⏳ Ждём"
-            elif (old_dir == "BUY" and change > 0) or (old_dir == "SELL" and change < 0):
-                mark = "✅ Сработал"
+            if old_dir == "BUY":
+                if change >= 1.0:
+                    mark = "TP ✅"
+                elif change <= -0.8:
+                    mark = "SL ❌"
+                else:
+                    mark = "⏳ Ждём"
             else:
-                mark = "❌ Не сработал"
+                if change <= -1.0:
+                    mark = "TP ✅"
+                elif change >= 0.8:
+                    mark = "SL ❌"
+                else:
+                    mark = "⏳ Ждём"
             hist_text = f"\n📜 Прошлый: {old_dir} от {old_price:.2f} -> {mark} ({change:+.2f}%)"
         history[name] = ("BUY" if "BUY" in sig else "SELL", price)
         text = f"{name} {emoji} {sig}\nЦена: {price:.2f}\nTP: {tp:.2f} | SL: {sl:.2f}\nRSI: {r:.1f}\n💪 Сила: {strength}%{hist_text}"
         return strong, text
     except Exception as e:
         return None, f"{name}: ❌ Ошибка: {e}"
-        def send_all_signals(chat_id, only_strong=False):
-        bot.send_message(chat_id, "⏳ Считаю сигналы...", reply_markup=get_keyboard())
+
+def send_all_signals(chat_id, only_strong=False):
+    bot.send_message(chat_id, "⏳ Считаю сигналы...", reply_markup=get_keyboard())
     for name, ticker in ASSETS.items():
         strong, text = get_signal(name, ticker)
         if only_strong and strong is False:
