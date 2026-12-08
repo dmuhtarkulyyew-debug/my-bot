@@ -155,5 +155,6 @@ def auto_loop():
                 print(f"Auto error: {e}")
 
 threading.Thread(target=auto_loop, daemon=True).start()
+threading.Thread(target=lambda: app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000))), daemon=True).start()
 print("Bot is running...")
 bot.infinity_polling()
