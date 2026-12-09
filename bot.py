@@ -19,7 +19,8 @@ def run_flask():
 
 threading.Thread(target=run_flask, daemon=True).start()
 
-TOKEN = os.environ.get("TELEGRAM_TOKEN", "ВСТАВЬ_СВОЙ_ТОКЕН_СЮДА")
+TOKEN = os.environ.get(9006586728:AAHkKJPobkrmyzxSnDmSR8sRK7glePwXjmw
+)
 PORTFOLIO_FILE = "portfolio.json"
 
 def load_portfolio():
