@@ -1,4 +1,4 @@
+Flask
 python-telegram-bot
 yfinance
-pandas
-Flask
+requests
