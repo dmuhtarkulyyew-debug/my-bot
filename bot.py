@@ -36,13 +36,21 @@ def get_smc_signal(symbol):
     try:
         df = yf.download(symbol, period="5d", interval="1h", progress=False, auto_adjust=True)
         if df is None or len(df) < 20:
-            return {"signal": "WAIT ⏳", "price": 0, "ob": 0, "reason": "Нет данных", "prev_signal": "WAIT ⏳", "prev_price": 0, "prev_change": 0}
+            return {"signal": "WAIT ⏳", "price": 0, "ob": 0, "sl": 0, "tp1": 0, "tp2": 0, "tp3": 0, "tp4": 0, "reason": "Нет данных", "prev_signal": "WAIT ⏳", "prev_price": 0, "prev_change": 0}
         try:
             df.columns = df.columns.droplevel(1)
         except Exception:
             pass
         df = df.dropna()
         price = round(float(df["Close"].iloc[-1]), 2)
+        # ATR 14 - для нормального SL
+        high_low = df["High"] - df["Low"]
+        high_close = (df["High"] - df["Close"].shift()).abs()
+        low_close = (df["Low"] - df["Close"].shift()).abs()
+        tr = high_low.combine(high_close, max).combine(low_close, max)
+        atr = float(tr.tail(14).mean())
+        if atr == 0 or atr != atr:
+            atr = price * 0.001
         highs = df["High"].tail(20)
         lows = df["Low"].tail(20)
         swing_high = float(highs.max())
@@ -59,12 +67,26 @@ def get_smc_signal(symbol):
         prev_price = prev.get("price", price)
         prev_change = ((price - prev_price) / prev_price * 100) if prev_price else 0
         if swept_low and bos_up:
-            return {"signal": "BUY 🟢", "price": price, "ob": round(swing_low, 2), "reason": f"Sweep Low {swing_low} + BOS up", "prev_signal": prev_signal, "prev_price": prev_price, "prev_change": prev_change}
+            ob = round(swing_low, 2)
+            sl = round(ob - atr * 0.5, 2)
+            risk = abs(price - sl)
+            tp1 = round(price + risk * 2, 2)
+            tp2 = round(price + risk * 3, 2)
+            tp3 = round(price + risk * 4, 2)
+            tp4 = round(price + risk * 5, 2)
+            return {"signal": "BUY 🟢", "price": price, "ob": ob, "sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3, "tp4": tp4, "reason": f"Sweep Low {swing_low} + BOS up | ATR {round(atr,2)}", "prev_signal": prev_signal, "prev_price": prev_price, "prev_change": prev_change}
         if swept_high and bos_down:
-            return {"signal": "SELL 🔴", "price": price, "ob": round(swing_high, 2), "reason": f"Sweep High {swing_high} + BOS down", "prev_signal": prev_signal, "prev_price": prev_price, "prev_change": prev_change}
-        return {"signal": "WAIT ⏳", "price": price, "ob": 0, "reason": "Нет Sweep + BOS", "prev_signal": prev_signal, "prev_price": prev_price, "prev_change": prev_change}
+            ob = round(swing_high, 2)
+            sl = round(ob + atr * 0.5, 2)
+            risk = abs(price - sl)
+            tp1 = round(price - risk * 2, 2)
+            tp2 = round(price - risk * 3, 2)
+            tp3 = round(price - risk * 4, 2)
+            tp4 = round(price - risk * 5, 2)
+            return {"signal": "SELL 🔴", "price": price, "ob": ob, "sl": sl, "tp1": tp1, "tp2": tp2, "tp3": tp3, "tp4": tp4, "reason": f"Sweep High {swing_high} + BOS down | ATR {round(atr,2)}", "prev_signal": prev_signal, "prev_price": prev_price, "prev_change": prev_change}
+        return {"signal": "WAIT ⏳", "price": price, "ob": 0, "sl": 0, "tp1": 0, "tp2": 0, "tp3": 0, "tp4": 0, "reason": "Нет Sweep + BOS", "prev_signal": prev_signal, "prev_price": prev_price, "prev_change": prev_change}
     except Exception as e:
-        return {"signal": "WAIT ⏳", "price": 0, "ob": 0, "reason": f"Ошибка данных: {e}", "prev_signal": "WAIT ⏳", "prev_price": 0, "prev_change": 0}
+        return {"signal": "WAIT ⏳", "price": 0, "ob": 0, "sl": 0, "tp1": 0, "tp2": 0, "tp3": 0, "tp4": 0, "reason": f"Ошибка данных: {e}", "prev_signal": "WAIT ⏳", "prev_price": 0, "prev_change": 0}
 
 def build_signals_text():
     lines = []
@@ -79,10 +101,7 @@ def build_signals_text():
         if res['signal'] == "WAIT ⏳":
             lines.append(f"--- {name} ---\nСигнал: {res['signal']}\nЦена: {res['price']}\nПричина: {res['reason']}\n{prev_str}\n")
         else:
-            sl = round(res['ob'], 2)
-            risk = abs(res['price'] - sl)
-            tp = round(res['price'] + risk * 2, 2) if "BUY" in res['signal'] else round(res['price'] - risk * 2, 2)
-            lines.append(f"--- {name} ---\nСигнал: {res['signal']}\nЦена: {res['price']} | OB: {res['ob']}\nSL: {sl} | TP: {tp}\nПричина: {res['reason']}\n{prev_str}\n")
+            lines.append(f"--- {name} ---\nСигнал: {res['signal']}\nЦена: {res['price']} | OB: {res['ob']}\nSL: {res['sl']}\nTP1 (1:2): {res['tp1']}\nTP2 (1:3): {res['tp2']}\nTP3 (1:4): {res['tp3']}\nTP4 (1:5): {res['tp4']}\nПричина: {res['reason']}\n{prev_str}\n")
             new_hist[symbol] = {"signal": res['signal'], "price": res['price']}
     save_history(new_hist)
     return "\n".join(lines)
